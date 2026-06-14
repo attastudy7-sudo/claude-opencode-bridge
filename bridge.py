@@ -1,14 +1,35 @@
 #!/usr/bin/env python3
 """
 claude-opencode-bridge
-Reads _task.md written by Claude and runs opencode with the prompt.
+Reads _task.md written by Claude and runs opencode with the prompt
+in a new visible terminal window so the user can watch progress.
 """
 import sys
 import os
 import subprocess
 import argparse
+import shutil
 
 TASK_FILE = "_task.md"
+
+
+def _launch_in_new_terminal(task_file, cwd):
+    """Open a new terminal window and run opencode there so output is visible."""
+    abs_task = os.path.abspath(task_file)
+
+    # Windows Terminal (wt) — preferred if available
+    if shutil.which("wt"):
+        cmd = [
+            "wt", "--title", "opencode — delegate task",
+            "cmd", "/k",
+            f'cd /d "{cwd}" && opencode run "{abs_task}" & echo. & echo [bridge] Done. Press any key to close. & pause >nul',
+        ]
+        subprocess.Popen(cmd)
+        return
+
+    # Fallback: plain cmd.exe in a new window
+    inner = f'cd /d "{cwd}" && opencode run "{abs_task}" & echo. & echo [bridge] Done. Press any key to close. & pause >nul'
+    subprocess.Popen(["cmd", "/c", "start", "cmd", "/k", inner])
 
 
 def run_bridge(task_file=TASK_FILE, auto=False):
@@ -28,14 +49,22 @@ def run_bridge(task_file=TASK_FILE, auto=False):
         print(f"[bridge] Error: {task_file} is empty.", file=sys.stderr)
         sys.exit(1)
 
-    # Delete before running so a crashed opencode doesn't re-trigger on next stop
-    os.remove(task_file)
+    cwd = os.getcwd()
+    print(f"[bridge] Launching opencode in new terminal window...")
+    print(f"[bridge] Task: {os.path.abspath(task_file)}")
+    print(f"[bridge] Working dir: {cwd}")
 
-    print("[bridge] Handing off to opencode...")
-    print("─" * 60)
+    _launch_in_new_terminal(task_file, cwd)
 
-    result = subprocess.run(["opencode", "run", prompt], cwd=os.getcwd())
-    sys.exit(result.returncode)
+    # Give the new terminal a moment to open, then remove the task file
+    # so the Stop hook doesn't re-fire it on the next Claude response.
+    import time
+    time.sleep(2)
+    if os.path.exists(task_file):
+        os.remove(task_file)
+
+    print("[bridge] opencode is running in the new window. Returning to Claude Code.")
+    sys.exit(0)
 
 
 def main():
